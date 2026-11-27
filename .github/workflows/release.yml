@@ -1,0 +1,57 @@
+name: Build Windows release
+
+# Runs when a version tag (e.g. "4.0") is pushed, or by hand from the Actions tab.
+on:
+  push:
+    tags:
+      - "*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build .exe
+        run: >
+          pyinstaller --onefile --windowed --icon=icon.ico
+          --name "AC Capture Tool V4"
+          --add-data "wwgrid.png;." --add-data "cfgrid.png;." --add-data "icon.ico;."
+          ac_capture_tool.py
+
+      - name: Upload build (Actions tab)
+        uses: actions/upload-artifact@v4
+        with:
+          name: AC-Capture-Tool-V4
+          path: dist/*.exe
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: AC Capture Tool V4
+          files: dist/*.exe
+          body: |
+            ## AC Capture Tool V4
+
+            - New **Game** setting: City Folk / Wild World / Other
+            - The capture area is always free: select the map to the exact pixel
+            - City Folk & Wild World: the preview is stretched back into a perfect square and the matching grid lines up exactly with the acres
+            - The grid can be turned off in the settings ("Show grid")
+            - Other games: the preview keeps the selection's width/height ratio
+            - Existing settings and profiles are converted automatically
+
+            Download `AC.Capture.Tool.V4.exe` below and run it (no installation required).

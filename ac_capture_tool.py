@@ -7,7 +7,7 @@ from pynput import keyboard as pynput_keyboard
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QLabel, QPushButton,
     QVBoxLayout, QComboBox, QFrame, QHBoxLayout,
-    QSizePolicy, QInputDialog
+    QSizePolicy, QInputDialog, QCheckBox
 )
 from PyQt6.QtCore import Qt, QRect, QPoint, pyqtSignal
 from PyQt6.QtGui import QPainter, QPen, QColor, QPixmap, QImage, QIcon
@@ -26,6 +26,24 @@ def resource_path(relative_path):
 
 SETTINGS_FILE = "settings.json"
 PROFILES_FILE = "profiles.json"
+
+# Games whose map is a perfect square in-game but is not displayed with
+# square pixels on screen: the capture is stretched back into a square.
+SQUARE_MAP_GAMES = ("City Folk", "Wild World")
+GAMES = ["City Folk", "Wild World", "Other"]
+
+
+def read_game_settings(data):
+    """Return (game, show_grid) from settings or a profile.
+    Older versions stored "mode" (square/rectangle) and "grid" instead."""
+    if "game" in data:
+        game = data["game"] if data["game"] in GAMES else "Other"
+        return game, data.get("show_grid", True)
+
+    old_grid = data.get("grid", "None")
+    if old_grid in SQUARE_MAP_GAMES:
+        return old_grid, True
+    return "Other", True
 
 
 def load_settings():
@@ -81,10 +99,9 @@ class KeyCaptureWindow(QWidget):
 
 
 class Overlay(QWidget):
-    def __init__(self, parent, mode):
+    def __init__(self, parent):
         super().__init__()
         self.parent = parent
-        self.mode = mode
 
         self.start = QPoint()
         self.end = QPoint()
@@ -107,12 +124,11 @@ class Overlay(QWidget):
     def mouseReleaseEvent(self, event):
         self.end = event.position().toPoint()
 
-        rect = QRect(self.start, self.end)
+        rect = QRect(self.start, self.end).normalized()
 
-        if self.mode == "square":
-            size = min(abs(rect.width()), abs(rect.height()))
-            rect.setWidth(size)
-            rect.setHeight(size)
+        if rect.width() < 2 or rect.height() < 2:
+            self.close()
+            return
 
         screen = QApplication.screenAt(self.mapToGlobal(rect.center()))
         ratio = screen.devicePixelRatio()
@@ -133,44 +149,7 @@ class Overlay(QWidget):
         painter = QPainter(self)
         painter.setPen(QPen(QColor(255, 0, 0), 2))
 
-        rect = QRect(self.start, self.end)
-
-        if self.mode == "square":
-            size = min(abs(rect.width()), abs(rect.height()))
-            rect.setWidth(size)
-            rect.setHeight(size)
-
-        painter.drawRect(rect)
-
-
-class GridOverlay(QLabel):
-    def __init__(self, parent):
-        super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.grid_pixmap = None
-
-    def set_grid_image(self, pixmap):
-        self.grid_pixmap = pixmap
-        self.update_grid()
-
-    def update_grid(self):
-        if self.grid_pixmap is None:
-            self.clear()
-            return
-
-        scaled = self.grid_pixmap.scaled(
-            self.width(),
-            self.height(),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation
-        )
-
-        self.setPixmap(scaled)
-
-    def resizeEvent(self, event):
-        self.update_grid()
-        super().resizeEvent(event)
+        painter.drawRect(QRect(self.start, self.end).normalized())
 
 
 class CaptureTool(QWidget):
@@ -181,8 +160,7 @@ class CaptureTool(QWidget):
         self.profiles = load_profiles()
 
         self.capture_area = self.settings.get("capture_area")
-        self.capture_mode = self.settings.get("mode", "square")
-        self.grid_type = self.settings.get("grid", "None")
+        self.game, self.show_grid = read_game_settings(self.settings)
         self.capture_key = self.settings.get("key", "f8")
 
         self.raw_image = None
@@ -192,7 +170,7 @@ class CaptureTool(QWidget):
             "City Folk": QPixmap(resource_path("cfgrid.png"))
         }
 
-        self.setWindowTitle("AC Capture Tool V3")
+        self.setWindowTitle("AC Capture Tool V4")
         self.setWindowIcon(QIcon(resource_path("icon.ico")))
         self.resize(350, 450)
         self.setMinimumSize(200, 150)
@@ -225,11 +203,10 @@ class CaptureTool(QWidget):
         self.preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.preview.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.preview.setStyleSheet("background-color: #222;")
+        self.preview.setMinimumSize(1, 1)
         layout.addWidget(self.preview)
 
         self.setLayout(layout)
-
-        self.grid_overlay = GridOverlay(self)
 
         self.settings_popup = QFrame(self)
         self.settings_popup.setStyleSheet("background-color: #333; border-radius: 8px;")
@@ -237,17 +214,22 @@ class CaptureTool(QWidget):
 
         popup_layout = QVBoxLayout()
 
-        self.mode_menu = QComboBox()
-        self.mode_menu.addItems(["square", "rectangle"])
-        self.mode_menu.setCurrentText(self.capture_mode)
-        self.mode_menu.currentTextChanged.connect(self.set_mode)
-        popup_layout.addWidget(self.mode_menu)
+        game_label = QLabel("Game")
+        game_label.setStyleSheet("color: #ccc;")
+        popup_layout.addWidget(game_label)
 
-        self.grid_menu = QComboBox()
-        self.grid_menu.addItems(["None", "Wild World", "City Folk"])
-        self.grid_menu.setCurrentText(self.grid_type)
-        self.grid_menu.currentTextChanged.connect(self.set_grid)
-        popup_layout.addWidget(self.grid_menu)
+        self.game_menu = QComboBox()
+        self.game_menu.addItems(GAMES)
+        self.game_menu.setCurrentText(self.game)
+        self.game_menu.currentTextChanged.connect(self.set_game)
+        popup_layout.addWidget(self.game_menu)
+
+        self.grid_checkbox = QCheckBox("Show grid")
+        self.grid_checkbox.setStyleSheet("color: #ccc;")
+        self.grid_checkbox.setChecked(self.show_grid)
+        self.grid_checkbox.toggled.connect(self.set_show_grid)
+        popup_layout.addWidget(self.grid_checkbox)
+        self.update_grid_checkbox()
 
         self.key_button = QPushButton(f"Key: {self.capture_key.upper()}")
         self.key_button.clicked.connect(self.open_key_window)
@@ -281,8 +263,8 @@ class CaptureTool(QWidget):
     def save_profile(self, name):
         self.profiles[name] = {
             "capture_area": self.capture_area,
-            "mode": self.capture_mode,
-            "grid": self.grid_type,
+            "game": self.game,
+            "show_grid": self.show_grid,
             "key": self.capture_key,
             "window_size": [self.width(), self.height()]
         }
@@ -294,33 +276,33 @@ class CaptureTool(QWidget):
             return
 
         self.capture_area = profile.get("capture_area")
-        self.capture_mode = profile.get("mode", "square")
-        self.grid_type = profile.get("grid", "None")
+        self.game, self.show_grid = read_game_settings(profile)
         self.capture_key = profile.get("key", "f8")
 
         size = profile.get("window_size", [350, 450])
         self.resize(size[0], size[1])
 
-        self.mode_menu.setCurrentText(self.capture_mode)
-        self.grid_menu.setCurrentText(self.grid_type)
+        self.game_menu.blockSignals(True)
+        self.game_menu.setCurrentText(self.game)
+        self.game_menu.blockSignals(False)
+        self.grid_checkbox.blockSignals(True)
+        self.grid_checkbox.setChecked(self.show_grid)
+        self.grid_checkbox.blockSignals(False)
+        self.update_grid_checkbox()
         self.key_button.setText(f"Key: {self.capture_key.upper()}")
 
-        if self.grid_type != "None":
-            self.grid_overlay.set_grid_image(self.grid_images[self.grid_type])
+        self.save_current_settings()
+        self.update_preview()
 
     def resizeEvent(self, event):
-        self.update_preview()
-        self.update_grid_position()
         super().resizeEvent(event)
-
-    def update_grid_position(self):
-        self.grid_overlay.setGeometry(self.preview.geometry())
+        self.update_preview()
 
     def save_current_settings(self):
         save_settings({
             "capture_area": self.capture_area,
-            "mode": self.capture_mode,
-            "grid": self.grid_type,
+            "game": self.game,
+            "show_grid": self.show_grid,
             "key": self.capture_key
         })
 
@@ -331,31 +313,24 @@ class CaptureTool(QWidget):
 
         pos = self.settings_button.mapToGlobal(QPoint(0, self.settings_button.height()))
         self.settings_popup.move(self.mapFromGlobal(pos))
-        self.settings_popup.resize(220, 180)
+        self.settings_popup.resize(220, 210)
         self.settings_popup.show()
         self.settings_popup.raise_()
 
-    def set_mode(self, val):
-        self.capture_mode = val
-        if val == "rectangle":
-            self.grid_type = "None"
-            self.grid_menu.setCurrentText("None")
-            self.grid_overlay.set_grid_image(None)
+    def set_game(self, val):
+        self.game = val
+        self.update_grid_checkbox()
         self.save_current_settings()
+        self.update_preview()
 
-    def set_grid(self, val):
-        if self.capture_mode != "square":
-            self.grid_menu.setCurrentText("None")
-            self.grid_overlay.set_grid_image(None)
-            return
-
-        self.grid_type = val
-        if val == "None":
-            self.grid_overlay.set_grid_image(None)
-        else:
-            self.grid_overlay.set_grid_image(self.grid_images[val])
-
+    def set_show_grid(self, checked):
+        self.show_grid = checked
         self.save_current_settings()
+        self.update_preview()
+
+    def update_grid_checkbox(self):
+        # Only City Folk and Wild World have a grid
+        self.grid_checkbox.setEnabled(self.game in SQUARE_MAP_GAMES)
 
     def start_listener(self):
         def on_press(key):
@@ -381,7 +356,7 @@ class CaptureTool(QWidget):
         self.save_current_settings()
 
     def select_area(self):
-        self.overlay = Overlay(self, self.capture_mode)
+        self.overlay = Overlay(self)
         self.overlay.show()
 
     def capture_screen(self):
@@ -404,20 +379,35 @@ class CaptureTool(QWidget):
         qimg = QImage(data, img.width, img.height, QImage.Format.Format_RGBA8888)
         pixmap = QPixmap.fromImage(qimg)
 
-        scaled = pixmap.scaled(
-            self.preview.width(),
-            self.preview.height(),
-            Qt.AspectRatioMode.KeepAspectRatio
-        )
+        if self.game in SQUARE_MAP_GAMES:
+            # The map is a perfect square in-game but the game does not use
+            # square pixels: stretch the capture back into a square.
+            side = min(self.preview.width(), self.preview.height())
+            scaled = pixmap.scaled(
+                side, side,
+                Qt.AspectRatioMode.IgnoreAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
+
+            if self.show_grid:
+                grid = self.grid_images[self.game].scaled(
+                    side, side,
+                    Qt.AspectRatioMode.IgnoreAspectRatio,
+                    Qt.TransformationMode.SmoothTransformation
+                )
+                painter = QPainter(scaled)
+                painter.drawPixmap(0, 0, grid)
+                painter.end()
+        else:
+            # Other games: keep the selection's own width/height ratio
+            scaled = pixmap.scaled(
+                self.preview.width(),
+                self.preview.height(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation
+            )
 
         self.preview.setPixmap(scaled)
-
-        self.update_grid_position()
-
-        if self.grid_type != "None":
-            self.grid_overlay.set_grid_image(self.grid_images[self.grid_type])
-
-        self.grid_overlay.raise_()
         self.settings_popup.raise_()
 
 
