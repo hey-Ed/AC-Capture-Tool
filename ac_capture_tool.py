@@ -214,18 +214,21 @@ class CaptureTool(QWidget):
 
         popup_layout = QVBoxLayout()
 
-        game_label = QLabel("Game")
-        game_label.setStyleSheet("color: #ccc;")
-        popup_layout.addWidget(game_label)
+        game_row = QHBoxLayout()
+        game_label = QLabel("Game:")
+        game_label.setStyleSheet("color: white;")
+        game_row.addWidget(game_label)
 
         self.game_menu = QComboBox()
         self.game_menu.addItems(GAMES)
         self.game_menu.setCurrentText(self.game)
         self.game_menu.currentTextChanged.connect(self.set_game)
-        popup_layout.addWidget(self.game_menu)
+        self.game_menu.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        game_row.addWidget(self.game_menu)
+        popup_layout.addLayout(game_row)
 
         self.grid_checkbox = QCheckBox("Show grid")
-        self.grid_checkbox.setStyleSheet("color: #ccc;")
+        self.grid_checkbox.setStyleSheet("QCheckBox { color: white; } QCheckBox:disabled { color: #777; }")
         self.grid_checkbox.setChecked(self.show_grid)
         self.grid_checkbox.toggled.connect(self.set_show_grid)
         popup_layout.addWidget(self.grid_checkbox)
@@ -313,7 +316,8 @@ class CaptureTool(QWidget):
 
         pos = self.settings_button.mapToGlobal(QPoint(0, self.settings_button.height()))
         self.settings_popup.move(self.mapFromGlobal(pos))
-        self.settings_popup.resize(220, 210)
+        self.settings_popup.adjustSize()
+        self.settings_popup.resize(220, self.settings_popup.sizeHint().height())
         self.settings_popup.show()
         self.settings_popup.raise_()
 
