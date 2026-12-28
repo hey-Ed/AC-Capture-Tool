@@ -27,6 +27,26 @@ Download the `.exe` file to use the tool directly (no installation required).
 
 ---
 
+##  Auto-save
+
+Useful to feed another program that reads map screenshots from a folder.
+
+1. Open **Settings** and tick **Auto-save captures**
+2. Choose the folder where captures are saved (the button below the checkbox lets you change it later)
+3. Every capture (hotkey or **Test** button) is now saved there as a PNG
+
+The saved picture is your exact selection: it is not stretched and has no grid, even if the preview does.
+
+### Using it with ACCF Tools
+
+**ACCF Tools**, made by sealpup, can find the acre Jingle will be in from a City Folk map screenshot.
+
+1. Choose the `screenshot_here` folder of ACCF Tools as the save folder
+2. Turn on **Find Automatically** in ACCF Tools
+3. Select the map as tightly as possible, then press your capture key
+
+---
+
 ##  Preview
 
 ![App Preview](preview.png)
@@ -37,3 +57,4 @@ Download the `.exe` file to use the tool directly (no installation required).
 
 ```bash
 pyinstaller --onefile --windowed --icon=icon.ico --name "AC Capture Tool V4" --add-data "wwgrid.png;." --add-data "cfgrid.png;." --add-data "icon.ico;." ac_capture_tool.py
+```
