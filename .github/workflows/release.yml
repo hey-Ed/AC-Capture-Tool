@@ -55,6 +55,11 @@ jobs:
           body: |
             ## AC Capture Tool V4
 
+            **New in 4.2**
+            - **Auto-save captures**: save every capture as a PNG in the folder of your choice (original pixels, no stretching, no grid)
+            - Holding the capture key down only takes one capture
+
+            **V4**
             - New **Game** setting: City Folk / Wild World / Other
             - The capture area is always free: select the map to the exact pixel
             - City Folk & Wild World: the preview is stretched back into a perfect square and the matching grid lines up exactly with the acres

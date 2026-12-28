@@ -21,6 +21,7 @@ Download the `.exe` file to use the tool directly (no installation required).
 - Overlay grids (City Folk / Wild World), can be turned off in the settings
 - Other games: the preview keeps the selection's width/height ratio
 - Hotkey capture
+- Auto-save: every capture can be saved as a PNG in the folder of your choice (original pixels, no stretching, no grid)
 - Profiles system
 - Persistent settings
 

@@ -1,15 +1,16 @@
 import sys
 import json
 import os
+from datetime import datetime
 
 from pynput import keyboard as pynput_keyboard
 
 from PyQt6.QtWidgets import (
     QApplication, QWidget, QLabel, QPushButton,
     QVBoxLayout, QComboBox, QFrame, QHBoxLayout,
-    QSizePolicy, QInputDialog, QCheckBox
+    QSizePolicy, QInputDialog, QCheckBox, QFileDialog
 )
-from PyQt6.QtCore import Qt, QRect, QPoint, pyqtSignal
+from PyQt6.QtCore import Qt, QRect, QPoint, QTimer, pyqtSignal
 from PyQt6.QtGui import QPainter, QPen, QColor, QPixmap, QImage, QIcon
 
 import mss
@@ -24,6 +25,7 @@ def resource_path(relative_path):
     return os.path.join(base_path, relative_path)
 
 
+APP_TITLE = "AC Capture Tool V4"
 SETTINGS_FILE = "settings.json"
 PROFILES_FILE = "profiles.json"
 
@@ -153,6 +155,10 @@ class Overlay(QWidget):
 
 
 class CaptureTool(QWidget):
+    # The keyboard listener runs in its own thread: go through a signal so
+    # that the capture is always done in the interface thread.
+    capture_requested = pyqtSignal()
+
     def __init__(self):
         super().__init__()
 
@@ -162,21 +168,29 @@ class CaptureTool(QWidget):
         self.capture_area = self.settings.get("capture_area")
         self.game, self.show_grid = read_game_settings(self.settings)
         self.capture_key = self.settings.get("key", "f8")
+        self.save_folder = self.settings.get("save_folder", "")
+        self.auto_save = bool(self.settings.get("auto_save", False) and self.save_folder)
 
         self.raw_image = None
+        self.key_held = False
 
         self.grid_images = {
             "Wild World": QPixmap(resource_path("wwgrid.png")),
             "City Folk": QPixmap(resource_path("cfgrid.png"))
         }
 
-        self.setWindowTitle("AC Capture Tool V4")
+        self.setWindowTitle(APP_TITLE)
         self.setWindowIcon(QIcon(resource_path("icon.ico")))
         self.resize(350, 450)
         self.setMinimumSize(200, 150)
         self.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint)
 
+        self.title_timer = QTimer(self)
+        self.title_timer.setSingleShot(True)
+        self.title_timer.timeout.connect(lambda: self.setWindowTitle(APP_TITLE))
+
         self.init_ui()
+        self.capture_requested.connect(self.capture_screen)
         self.start_listener()
 
     def init_ui(self):
@@ -205,6 +219,12 @@ class CaptureTool(QWidget):
         self.preview.setStyleSheet("background-color: #222;")
         self.preview.setMinimumSize(1, 1)
         layout.addWidget(self.preview)
+
+        self.error_label = QLabel()
+        self.error_label.setWordWrap(True)
+        self.error_label.setStyleSheet("color: #f88;")
+        self.error_label.setVisible(False)
+        layout.addWidget(self.error_label)
 
         self.setLayout(layout)
 
@@ -237,6 +257,17 @@ class CaptureTool(QWidget):
         self.key_button = QPushButton(f"Key: {self.capture_key.upper()}")
         self.key_button.clicked.connect(self.open_key_window)
         popup_layout.addWidget(self.key_button)
+
+        self.auto_save_checkbox = QCheckBox("Auto-save captures")
+        self.auto_save_checkbox.setStyleSheet("color: white;")
+        self.auto_save_checkbox.setChecked(self.auto_save)
+        self.auto_save_checkbox.toggled.connect(self.set_auto_save)
+        popup_layout.addWidget(self.auto_save_checkbox)
+
+        self.folder_button = QPushButton()
+        self.folder_button.clicked.connect(self.choose_save_folder)
+        popup_layout.addWidget(self.folder_button)
+        self.update_folder_button()
 
         self.profile_menu = QComboBox()
         self.profile_menu.addItems(["Profile", "Save Profile", "Load Profile"])
@@ -306,7 +337,9 @@ class CaptureTool(QWidget):
             "capture_area": self.capture_area,
             "game": self.game,
             "show_grid": self.show_grid,
-            "key": self.capture_key
+            "key": self.capture_key,
+            "auto_save": self.auto_save,
+            "save_folder": self.save_folder
         })
 
     def toggle_settings(self):
@@ -336,16 +369,58 @@ class CaptureTool(QWidget):
         # Only City Folk and Wild World have a grid
         self.grid_checkbox.setEnabled(self.game in SQUARE_MAP_GAMES)
 
-    def start_listener(self):
-        def on_press(key):
-            try:
-                if key.char == self.capture_key:
-                    self.capture_screen()
-            except:
-                if key.name == self.capture_key:
-                    self.capture_screen()
+    def set_auto_save(self, checked):
+        if checked and not self.save_folder and not self.choose_save_folder():
+            # No folder chosen: there is nowhere to save
+            self.auto_save_checkbox.setChecked(False)
+            return
+        self.auto_save = checked
+        self.error_label.hide()
+        self.save_current_settings()
 
-        self.listener = pynput_keyboard.Listener(on_press=on_press)
+    def choose_save_folder(self):
+        folder = QFileDialog.getExistingDirectory(
+            self, "Choose where captures are saved", self.save_folder
+        )
+        if not folder:
+            return False
+        self.save_folder = os.path.normpath(folder)
+        self.error_label.hide()
+        self.update_folder_button()
+        self.save_current_settings()
+        return True
+
+    def update_folder_button(self):
+        if not self.save_folder:
+            self.folder_button.setText("Choose folder...")
+            self.folder_button.setToolTip("")
+            return
+        name = os.path.basename(self.save_folder) or self.save_folder
+        text = self.folder_button.fontMetrics().elidedText(
+            f"Folder: {name}", Qt.TextElideMode.ElideRight, 180
+        )
+        self.folder_button.setText(text.replace("&", "&&"))
+        self.folder_button.setToolTip(self.save_folder)
+
+    def start_listener(self):
+        def is_capture_key(key):
+            return self.capture_key in (
+                getattr(key, "char", None), getattr(key, "name", None)
+            )
+
+        def on_press(key):
+            # Holding the key down repeats it: only capture once per press
+            if is_capture_key(key) and not self.key_held:
+                self.key_held = True
+                self.capture_requested.emit()
+
+        def on_release(key):
+            if is_capture_key(key):
+                self.key_held = False
+
+        self.listener = pynput_keyboard.Listener(
+            on_press=on_press, on_release=on_release
+        )
         self.listener.start()
 
     def open_key_window(self):
@@ -355,6 +430,7 @@ class CaptureTool(QWidget):
 
     def set_new_key(self, key):
         self.capture_key = key
+        self.key_held = False
         self.key_button.setText(f"Key: {key.upper()}")
         self.key_window.close()
         self.save_current_settings()
@@ -372,6 +448,33 @@ class CaptureTool(QWidget):
             self.raw_image = Image.frombytes("RGB", img.size, img.rgb)
 
         self.update_preview()
+
+        if self.auto_save:
+            self.save_capture()
+
+    def save_capture(self):
+        """Save the capture exactly as it is on screen: not stretched, no grid."""
+        name = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+        path = os.path.join(self.save_folder, name + ".png")
+        n = 2
+        while os.path.exists(path):
+            path = os.path.join(self.save_folder, f"{name}_{n}.png")
+            n += 1
+
+        # Write under a temporary name first, so that a program watching the
+        # folder never opens a half-written picture.
+        temp = path + ".tmp"
+        try:
+            self.raw_image.save(temp, "PNG")
+            os.replace(temp, path)
+        except OSError as e:
+            self.error_label.setText(f"Capture not saved: {e.strerror or e}\n{self.save_folder}")
+            self.error_label.show()
+            return
+
+        self.error_label.hide()
+        self.setWindowTitle(f"Saved: {os.path.basename(path)}")
+        self.title_timer.start(3000)
 
     def update_preview(self):
         if self.raw_image is None:
